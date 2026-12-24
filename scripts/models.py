@@ -60,10 +60,9 @@ class Attention(nn.Module):
     def forward(self, puzzles):
         return self.output(self.blocks(self.embedding(puzzles)))
 
-def fixed_point(step, current, tolerance=1e-3, max_steps=40):
+def fixed_point(step, current, tolerance=1e-2, max_steps=40):
     for steps in range(1, max_steps + 1):
-        # Averaging with the previous step stops the solver from overshooting back and forth.
-        previous, current = current, (current + step(current)) / 2
+        previous, current = current, step(current)
         change = ((current - previous).norm() / current.norm()).item()
         if change < tolerance:
             break
@@ -87,18 +86,22 @@ class DEQ(nn.Module):
         if not self.training:
             return self.output(cells)
 
-        # Only this last step is recorded. The hook turns its gradient into the
-        # gradient of the whole fixed point, which is itself a fixed point.
+        # Only this last step is recorded. The hook carries its gradient back through a few
+        # more steps. Solving for the exact gradient takes many more, and that can blow up.
         cells.requires_grad_()
-        settled = self.step(cells, board)
+        last_step = self.step(cells, board)
+        settled = last_step.clone()
+        settled.register_hook(lambda gradient: fixed_point(
+            lambda g: gradient + torch.autograd.grad(last_step, cells, g, retain_graph=True)[0], gradient, max_steps=8
+        )[0])
 
-        def implicit_gradient(gradient):
-            hook.remove()
-            return fixed_point(
-                lambda g: gradient + torch.autograd.grad(settled, cells, g, retain_graph=True)[0], gradient
-            )[0]
-
-        hook = settled.register_hook(implicit_gradient)
+        # Nudge each board a little further the way it is moving. If a step magnifies the nudge,
+        # the board never settles, so training penalises anything above 0.9.
+        movement = (last_step - cells).detach()
+        nudge = 0.01 * movement * cells.detach().norm(dim=(1, 2), keepdim=True) / movement.norm(dim=(1, 2), keepdim=True)
+        nudged_step = self.step(cells.detach() + nudge, board)
+        magnified = (nudged_step - last_step).norm(dim=(1, 2)) / nudge.norm(dim=(1, 2))
+        self.instability = F.relu(magnified - 0.9).mean()
         return self.output(settled)
 
 MODELS = {"mlp": MLP, "attention": Attention, "deq": DEQ}
