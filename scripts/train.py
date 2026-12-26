@@ -25,6 +25,10 @@ def train_epoch(model, optimizer, schedule, puzzles, solutions):
     batches = torch.randperm(len(puzzles), device=DEVICE).split(BATCH_SIZE)
     for batch in batches:
         puzzle, solution = puzzles[batch].long(), solutions[batch].long()
+        # Solving one cell at a time means working on fuller and fuller boards, so half the
+        # boards get a random share of their blanks filled in.
+        share = 2 * torch.rand(len(puzzle), 1, device=DEVICE) - 1
+        puzzle = torch.where(torch.rand(puzzle.shape, device=DEVICE) < share, solution, puzzle)
         # Digits 1-9 become classes 0-8. Clues are marked -1 so the loss skips them.
         target = torch.where(puzzle == 0, solution - 1, -1)
         loss = F.cross_entropy(model(puzzle).flatten(0, 1), target.flatten(), ignore_index=-1)
@@ -82,7 +86,7 @@ def main(name):
         print(f"epoch {epoch:2}  {seconds:6.1f}s  loss {loss:.4f}  cells {accuracy:.2%}  solved {solved:.2%}")
         if name == "deq":
             history[-1].update(steps=model.steps, change=model.change)
-            print(f"          settled to within {model.change:.1e} in {model.steps} steps")
+            print(f"          {model.steps} steps, the last one changed the cells by {model.change:.2%}")
 
         torch.save(model.state_dict(), ROOT / "checkpoints" / f"{name}.pt")
         results = {

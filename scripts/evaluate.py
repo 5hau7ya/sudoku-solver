@@ -12,7 +12,7 @@ GROUPS = ["under 1", "1 to 2", "2 to 3", "3 and up"]
 
 def load_model(name):
     model = MODELS[name]().to(DEVICE)
-    model.load_state_dict(torch.load(ROOT / "checkpoints" / f"{name}.pt"))
+    model.load_state_dict(torch.load(ROOT / "checkpoints" / f"{name}.pt", map_location=DEVICE))
     return model.eval()
 
 def load_groups(split):

@@ -60,7 +60,7 @@ class Attention(nn.Module):
     def forward(self, puzzles):
         return self.output(self.blocks(self.embedding(puzzles)))
 
-def fixed_point(step, current, tolerance=1e-2, max_steps=40):
+def fixed_point(step, current, tolerance, max_steps):
     for steps in range(1, max_steps + 1):
         previous, current = current, step(current)
         change = ((current - previous).norm() / current.norm()).item()
@@ -81,8 +81,12 @@ class DEQ(nn.Module):
 
     def forward(self, puzzles):
         board = self.embedding(puzzles)
+        # Training can stop early. When solving, the last boards need many more steps.
+        tolerance, max_steps = (0.01, 40) if self.training else (0.001, 120)
         with torch.no_grad():
-            cells, self.steps, self.change = fixed_point(lambda cells: self.step(cells, board), torch.zeros_like(board))
+            cells, self.steps, self.change = fixed_point(
+                lambda cells: self.step(cells, board), torch.zeros_like(board), tolerance, max_steps
+            )
         if not self.training:
             return self.output(cells)
 
@@ -92,7 +96,7 @@ class DEQ(nn.Module):
         last_step = self.step(cells, board)
         settled = last_step.clone()
         settled.register_hook(lambda gradient: fixed_point(
-            lambda g: gradient + torch.autograd.grad(last_step, cells, g, retain_graph=True)[0], gradient, max_steps=8
+            lambda g: gradient + torch.autograd.grad(last_step, cells, g, retain_graph=True)[0], gradient, 0.01, 8
         )[0])
 
         # Nudge each board a little further the way it is moving. If a step magnifies the nudge,
